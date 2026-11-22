@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nanotensorlab"
-version = "0.1.0"
-description = "nanotensorlab: a minimalist lab for neural sampling and regression."
+version = "0.2.0"
+description = "nanotensorlab: a minimalist lab for neural density estimation and regression."
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}
 authors = [
     {name = "Vincent Souveton"}
 ]
-keywords = ["machine learning", "neural networks", "generative models", "sampling", "regression"]
+keywords = ["machine learning", "neural networks", "generative models", "normalizing flows", "regression"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -23,13 +23,8 @@ dependencies = [
     "torch",
     "numpy<2",
     "pyyaml",
-    "matplotlib",
-    "tqdm"
+    "matplotlib"
 ]
-
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["nanotensorlab*"]
 
 [project.optional-dependencies]
 dev = [
@@ -38,9 +33,6 @@ dev = [
     "flake8"
 ]
 
-[tool.setuptools.package-data]
-nanotensorlab = ["py.typed"]
-
-[project.scripts]
-ntl-train = "nanotensorlab.cli.train:main"
-ntl-eval = "nanotensorlab.cli.evaluate:main"
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["nanotensorlab*"]

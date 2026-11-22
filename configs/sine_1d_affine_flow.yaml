@@ -1,0 +1,33 @@
+# Probabilistic regression: a conditional affine flow on the noisy sine.
+# With context_dim > 0 the flow models p(y | x): it learns the mean curve AND
+# the noise level as a function of x. Same data as sine_1d_mlp.yaml.
+
+data:
+  generator: sine
+  params:
+    x_min: -3.0
+    x_max: 3.0
+    frequency: 2.0
+    noise: 0.05
+    noise_slope: 0.1
+  sampling:
+    n_samples: 4000
+  split:
+    train: 0.8
+    val: 0.1
+    test: 0.1
+  seed: 42
+
+model:
+  name: affine_flow
+  params:
+    dim: 1          # dimension of y, the modelled variable
+    context_dim: 1  # dimension of x, the conditioning variable
+    hidden: [64, 64]
+    activation: tanh
+
+training:
+  epochs: 150
+  batch_size: 64
+  lr: 0.003
+  log_every: 25

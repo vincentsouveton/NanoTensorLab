@@ -1,4 +1,6 @@
-# Data config
+# Fitting a 2D isotropic Gaussian with a diagonal affine flow.
+# The model can represent this distribution exactly: a sanity check.
+
 data:
   generator: gaussian
   params:
@@ -13,14 +15,13 @@ data:
     test: 0.1
   seed: 42
 
-# Model config
 model:
   name: affine_flow
   params:
     dim: 2
 
-# Training config
 training:
-  epochs: 100
+  epochs: 50
   batch_size: 128
-  lr: 0.001
+  lr: 0.01
+  log_every: 10

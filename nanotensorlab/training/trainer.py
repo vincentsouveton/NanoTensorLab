@@ -1,18 +1,23 @@
+import csv
 import os
+
 import torch
 from torch.utils.data import DataLoader
 
 
 class Trainer:
     """
-    Generic Trainer class.
+    Generic training loop.
 
-    The Trainer is fully agnostic to:
-    - the type of problem (regression, sampling, diffusion, etc.)
-    - the structure of the batch
+    The Trainer knows nothing about the task (density estimation, regression,
+    ...) nor about the structure of a batch. Its only contract with the model is:
 
-    The only contract is:
-        model.loss(batch) -> torch.Tensor
+        model.loss(batch) -> scalar tensor
+
+    Artefacts written to `output_dir`:
+        best.pt      checkpoint with the lowest validation loss
+        last.pt      checkpoint at the end of training
+        history.csv  per-epoch train and validation losses
     """
 
     def __init__(
@@ -24,73 +29,56 @@ class Trainer:
         device="cpu",
         output_dir="outputs",
     ):
-        self.model = model
-        self.train_dataset = train_dataset
-        self.val_dataset = val_dataset
+        self.model = model.to(device)
         self.config = config
         self.device = device
         self.output_dir = output_dir
+        self.history = []
 
         os.makedirs(self.output_dir, exist_ok=True)
 
-        # Move model to device
-        self.model.to(self.device)
+        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=config["lr"])
 
-        # Optimizer
-        self.optimizer = torch.optim.Adam(
-            self.model.parameters(),
-            lr=self.config["lr"],
-        )
-
-        # DataLoaders
         self.train_loader = DataLoader(
-            self.train_dataset,
-            batch_size=self.config["batch_size"],
-            shuffle=True,
+            train_dataset, batch_size=config["batch_size"], shuffle=True
         )
-
         self.val_loader = DataLoader(
-            self.val_dataset,
-            batch_size=self.config["batch_size"],
-            shuffle=False,
+            val_dataset, batch_size=config["batch_size"], shuffle=False
         )
 
     # --------------------------------------------------
-    # Core steps
+    # One pass over a data loader
     # --------------------------------------------------
 
-    def _move_batch_to_device(self, batch):
+    def _to_device(self, batch):
         if isinstance(batch, (list, tuple)):
             return tuple(b.to(self.device) for b in batch)
         return batch.to(self.device)
 
-    def train_one_epoch(self):
+    def train_one_epoch(self) -> float:
         self.model.train()
-        total_loss = 0.0
+        total = 0.0
 
         for batch in self.train_loader:
-            batch = self._move_batch_to_device(batch)
+            loss = self.model.loss(self._to_device(batch))
 
             self.optimizer.zero_grad()
-            loss = self.model.loss(batch)
             loss.backward()
             self.optimizer.step()
 
-            total_loss += loss.item()
+            total += loss.item()
 
-        return total_loss / len(self.train_loader)
+        return total / len(self.train_loader)
 
     @torch.no_grad()
-    def evaluate(self):
+    def validate(self) -> float:
         self.model.eval()
-        total_loss = 0.0
+        total = 0.0
 
         for batch in self.val_loader:
-            batch = self._move_batch_to_device(batch)
-            loss = self.model.loss(batch)
-            total_loss += loss.item()
+            total += self.model.loss(self._to_device(batch)).item()
 
-        return total_loss / len(self.val_loader)
+        return total / len(self.val_loader)
 
     # --------------------------------------------------
     # Training loop
@@ -98,44 +86,52 @@ class Trainer:
 
     def fit(self):
         best_val_loss = float("inf")
+        epochs = self.config["epochs"]
+        log_every = self.config.get("log_every", 1)
 
-        for epoch in range(self.config["epochs"]):
-
+        for epoch in range(1, epochs + 1):
             train_loss = self.train_one_epoch()
-            val_loss = self.evaluate()
+            val_loss = self.validate()
+            self.history.append((epoch, train_loss, val_loss))
 
-            print(
-                f"[Epoch {epoch+1}/{self.config['epochs']}] "
-                f"Train Loss: {train_loss:.4f} | "
-                f"Val Loss: {val_loss:.4f}"
+            if epoch % log_every == 0 or epoch == epochs:
+                print(
+                    "[Epoch {:>4}/{}] train {:.4f} | val {:.4f}".format(
+                        epoch, epochs, train_loss, val_loss
+                    )
                 )
 
-            # Save best checkpoint
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
                 self.save_checkpoint("best.pt")
 
-        # Save last checkpoint
         self.save_checkpoint("last.pt")
+        self.save_history()
+
+        print("Best validation loss: {:.4f}".format(best_val_loss))
+        return self.history
 
     # --------------------------------------------------
-    # Checkpointing
+    # Persistence
     # --------------------------------------------------
 
     def save_checkpoint(self, filename):
-        path = os.path.join(self.output_dir, filename)
-
         torch.save(
             {
                 "model_state_dict": self.model.state_dict(),
                 "optimizer_state_dict": self.optimizer.state_dict(),
                 "config": self.config,
             },
-            path,
+            os.path.join(self.output_dir, filename),
         )
+
+    def save_history(self, filename="history.csv"):
+        with open(os.path.join(self.output_dir, filename), "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["epoch", "train_loss", "val_loss"])
+            writer.writerows(self.history)
 
     def load_checkpoint(self, path):
         checkpoint = torch.load(path, map_location=self.device)
-
         self.model.load_state_dict(checkpoint["model_state_dict"])
         self.optimizer.load_state_dict(checkpoint["optimizer_state_dict"])

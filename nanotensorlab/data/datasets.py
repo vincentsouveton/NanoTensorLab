@@ -1,71 +1,86 @@
+from typing import Dict, Tuple
+
 import torch
 from torch.utils.data import TensorDataset
-from typing import Dict
 
+from nanotensorlab.data.generators.base import Generator
 from nanotensorlab.data.generators.gaussian import GaussianGenerator
+from nanotensorlab.data.generators.sine import SineGenerator
+from nanotensorlab.data.generators.two_moons import TwoMoonsGenerator
 
-
-# =====================================================
-# List of available generators
-# =====================================================
+# ---------------------------------------------------------------------
+# Available generators. Add a new entry here to expose a new dataset.
+# ---------------------------------------------------------------------
 
 GENERATOR_REGISTRY = {
     "gaussian": GaussianGenerator,
-    # "sine": SineGenerator,
-    # "mixture": MixtureGaussianGenerator,
+    "two_moons": TwoMoonsGenerator,
+    "sine": SineGenerator,
 }
 
 
-# =====================================================
-# Dataset Builder
-# =====================================================
+def build_generator(config: dict) -> Generator:
+    """Instantiate the generator described by the `data` section of a config."""
+    name = config["generator"].lower()
 
-def build_dataset(config: dict) -> Dict[str, TensorDataset]:
-    """
-    Build a dataset from config.
-    """
+    if name not in GENERATOR_REGISTRY:
+        raise ValueError(
+            "Unknown generator '{}'. Available: {}".format(
+                name, sorted(GENERATOR_REGISTRY)
+            )
+        )
 
-    # -------------------------------------------------
-    # 1. Seed
-    # -------------------------------------------------
+    return GENERATOR_REGISTRY[name](**config.get("params", {}))
+
+
+def build_dataset(config: dict) -> Tuple[Dict[str, TensorDataset], Generator]:
+    """
+    Build the train / val / test datasets described by a config.
+
+    Every generator returns a tuple of tensors, so the same code handles
+    density estimation (x,) and regression (x, y).
+
+    Returns:
+        datasets:  {"train": ..., "val": ..., "test": ...}
+        generator: the generator itself, kept for evaluation (ground truth).
+    """
     if "seed" in config:
         torch.manual_seed(config["seed"])
 
-    # -------------------------------------------------
-    # 2. Select generator
-    # -------------------------------------------------
-    generator_name = config["generator"].lower()
+    generator = build_generator(config)
 
-    if generator_name not in GENERATOR_REGISTRY:
-        raise ValueError(
-            f"Unknown generator '{generator_name}'. "
-            f"Available: {list(GENERATOR_REGISTRY.keys())}"
-        )
-
-    generator_cls = GENERATOR_REGISTRY[generator_name]
-    generator = generator_cls(**config["params"])
-
-    # -------------------------------------------------
-    # 3. Sampling
-    # -------------------------------------------------
+    # --- Sampling -----------------------------------------------------
     n_samples = config["sampling"]["n_samples"]
-    data = generator.sample(n_samples)
+    tensors = generator.sample(n_samples)
 
-    # -------------------------------------------------
-    # 4. Split
-    # -------------------------------------------------
-    split_cfg = config["split"]
+    # --- Split --------------------------------------------------------
+    split = config["split"]
+    n_train = int(split["train"] * n_samples)
+    n_val = int(split["val"] * n_samples)
 
-    n_train = int(split_cfg["train"] * n_samples)
-    n_val = int(split_cfg["val"] * n_samples)
-    n_test = n_samples - n_train - n_val
-
-    train = data[:n_train]
-    val = data[n_train:n_train + n_val]
-    test = data[n_train + n_val:]
-
-    return {
-        "train": TensorDataset(train),
-        "val": TensorDataset(val),
-        "test": TensorDataset(test),
+    slices = {
+        "train": slice(0, n_train),
+        "val": slice(n_train, n_train + n_val),
+        "test": slice(n_train + n_val, n_samples),
     }
+
+    datasets = {
+        name: TensorDataset(*[t[s] for t in tensors]) for name, s in slices.items()
+    }
+
+    return datasets, generator
+
+
+# ---------------------------------------------------------------------
+# Persistence: the data of an experiment is saved once, at training time,
+# and read back by the evaluation. Nothing is ever regenerated, so the
+# test split is guaranteed to be the one held out during training.
+# ---------------------------------------------------------------------
+
+def save_datasets(datasets: Dict[str, TensorDataset], path: str) -> None:
+    torch.save({name: ds.tensors for name, ds in datasets.items()}, path)
+
+
+def load_datasets(path: str) -> Dict[str, TensorDataset]:
+    tensors = torch.load(path, map_location="cpu")
+    return {name: TensorDataset(*t) for name, t in tensors.items()}

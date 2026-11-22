@@ -1,0 +1,29 @@
+# Fitting the two-moons distribution with a coupling flow (RealNVP).
+# Swap the model for `affine_flow` to see a Gaussian fail on the same data.
+
+data:
+  generator: two_moons
+  params:
+    noise: 0.08
+    scale: 1.5
+  sampling:
+    n_samples: 20000
+  split:
+    train: 0.8
+    val: 0.1
+    test: 0.1
+  seed: 42
+
+model:
+  name: coupling_flow
+  params:
+    dim: 2
+    n_layers: 8
+    hidden: [128, 128]
+    activation: tanh
+
+training:
+  epochs: 100
+  batch_size: 256
+  lr: 0.001
+  log_every: 10

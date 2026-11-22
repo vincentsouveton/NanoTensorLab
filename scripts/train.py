@@ -1,83 +1,71 @@
+"""Train a model described by a YAML configuration file.
+
+    python scripts/train.py --config configs/gaussian_2d_affine_flow.yaml
+"""
+
 import argparse
 import os
-import yaml
-import torch
+import shutil
 
-from nanotensorlab.data.datasets import build_dataset
-from nanotensorlab.models.models import build_model
+import yaml
+
+from nanotensorlab.data.datasets import build_dataset, save_datasets
+from nanotensorlab.models.registry import build_model
 from nanotensorlab.training.trainer import Trainer
 
 
-# --------------------------------------------------
-# Utilities
-# --------------------------------------------------
-
-def load_yaml(path):
-    with open(path, "r") as f:
-        return yaml.safe_load(f)
-
-
-# --------------------------------------------------
-# Main
-# --------------------------------------------------
-
 def main():
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--config", required=True)
+    parser = argparse.ArgumentParser(description="Train a nanotensorlab model.")
+    parser.add_argument("--config", required=True, help="path to the experiment YAML")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--output_dir", default="outputs")
-
     args = parser.parse_args()
 
-    # --------------------------------------------------
-    # Load experiment config
-    # --------------------------------------------------
+    with open(args.config, "r") as f:
+        config = yaml.safe_load(f)
 
-    experiment_config = load_yaml(args.config)
+    # --- Data and model ------------------------------------------------
+    datasets, generator = build_dataset(config["data"])
+    model = build_model(config["model"])
 
-    #data_config = load_yaml(experiment_config["data"])
-    #model_config = load_yaml(experiment_config["model"])
-    #training_config = load_yaml(experiment_config["training"])
-    data_config = experiment_config["data"]
-    model_config = experiment_config["model"]
-    training_config = experiment_config["training"]
+    print("Experiment  : {}".format(os.path.basename(args.config)))
+    print("Generator   : {} ({} task)".format(config["data"]["generator"], generator.task))
+    print("Split       : {} train / {} val / {} test".format(
+        *[len(datasets[k]) for k in ("train", "val", "test")]
+    ))
+    print("Model       : {} ({} parameters)".format(
+        config["model"]["name"], sum(p.numel() for p in model.parameters())
+    ))
 
-    # --------------------------------------------------
-    # Build dataset & model
-    # --------------------------------------------------
+    if model.task != generator.task:
+        raise ValueError(
+            "Model task '{}' does not match data task '{}'.".format(
+                model.task, generator.task
+            )
+        )
 
-    datasets = build_dataset(data_config)
-    model = build_model(model_config)
-
-    # --------------------------------------------------
-    # Create output directory
-    # --------------------------------------------------
-
+    # --- Output directory ----------------------------------------------
     exp_name = os.path.splitext(os.path.basename(args.config))[0]
     output_dir = os.path.join(args.output_dir, exp_name)
     os.makedirs(output_dir, exist_ok=True)
 
-    # Save experiment config for reproducibility
-    torch.save(
-        {"experiment_config": experiment_config},
-        os.path.join(output_dir, "experiment_config.pth"),
-    )
+    # Keep the config and the generated data next to the checkpoints: the
+    # evaluation reads the splits back instead of regenerating them.
+    shutil.copy(args.config, os.path.join(output_dir, "config.yaml"))
+    save_datasets(datasets, os.path.join(output_dir, "datasets.pt"))
 
-    # --------------------------------------------------
-    # Trainer
-    # --------------------------------------------------
-
+    # --- Training -------------------------------------------------------
     trainer = Trainer(
         model=model,
         train_dataset=datasets["train"],
         val_dataset=datasets["val"],
-        config=training_config,
+        config=config["training"],
         device=args.device,
         output_dir=output_dir,
     )
-
     trainer.fit()
+
+    print("Checkpoints written to {}/".format(output_dir))
 
 
 if __name__ == "__main__":
